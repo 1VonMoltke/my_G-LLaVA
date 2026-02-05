@@ -2,7 +2,7 @@
 
 # Check if three arguments are passed
 if [ "$#" -ne 6 ]; then
-    echo "Usage: $0 <model_path> <question_path> <base_answer_path> <image_folder> <N> <temperature>"
+    echo "Usage: $0 <model_path> <question_path> <base_answer_path> <image_folder> <N> <temperature> <test_size>"
     exit 1
 fi
 
@@ -14,6 +14,12 @@ image_folder=$4
 N=$5
 temperature=$6
 
+if [ "$#" -eq 7 ]; then
+    test_size=$7
+else
+    test_size=1000000
+fi
+
 # Loop over each chunk/process
 for (( chunk_id=0; chunk_id<N; chunk_id++ ))
 do
@@ -23,7 +29,7 @@ do
         rm "$answer_path"
     fi
     # Run the Python program in the background
-    CUDA_VISIBLE_DEVICES="$chunk_id" python gllava/eval/model_vqa.py --model-path "$model_path" --question-file "$question_path" --answers-file "$answer_path" --num-chunks "$N" --chunk-idx "$chunk_id" --image-folder "$image_folder" --temperature "$temperature" &
+    CUDA_VISIBLE_DEVICES="$chunk_id" python gllava/eval/model_vqa.py --model-path "$model_path" --question-file "$question_path" --answers-file "$answer_path" --num-chunks "$N" --chunk-idx "$chunk_id" --image-folder "$image_folder" --temperature "$temperature" --test_size "$test_size" &
 
     # Uncomment below if you need a slight delay between starting each process
     # sleep 0.1

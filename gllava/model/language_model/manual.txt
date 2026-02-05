@@ -1,0 +1,33 @@
+1.llava_llama.py
+结构
+LlavaConfig              ← LlamaConfig
+LlavaLlamaModel          ← LlamaModel + LlavaMetaModel
+LlavaLlamaForCausalLM    ← LlamaForCausalLM + LlavaMetaForCausalLM
+
+LlavaLlamaForCausalLM
+    loss计算
+        hidden_states: (B, T, H)
+        lm_head: Linear(H → V)
+        logits: (B, T, V) 预测概率
+        
+        logits:        (B, T, V)
+        shift_logits:  (B, T-1, V)
+        labels:        (B, T)
+        shift_labels:  (B, T-1)
+
+        展平用以cross entropy
+        (B, T-1, V) → (B*(T-1), V)
+        (B, T-1)    → (B*(T-1))
+    
+        新旧HF的返回方式
+
+    prepare_inputs_for_generation
+        利用KV cache
+            | 第一步 | `inputs_embeds`     |
+            | 后续步 | `input_ids[:, -1:]` |
+        image不在词表中无法使用id
+    
+    AutoModel 注册
+
+2.llava_mpt.py
+类似

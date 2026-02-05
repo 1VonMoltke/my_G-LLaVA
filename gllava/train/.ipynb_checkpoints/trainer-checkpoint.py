@@ -1,0 +1,115 @@
+from torch import nn
+from transformers.pytorch_utils import ALL_LAYERNORM_LAYERS
+from transformers.trainer_pt_utils import get_parameter_names
+from transformers.utils.import_utils import is_sagemaker_mp_enabled
+from transformers.models.auto.modeling_auto import MODEL_FOR_CAUSAL_LM_MAPPING_NAMES
+import os
+import torch
+import wandb
+import torch.nn as nn
+from torch.utils.data import DataLoader
+import torch.nn.functional as F
+
+from transformers import Trainer
+from typing import Any, Dict, Optional, Tuple, Union
+from torch import Tensor
+from torch.nn import Module
+
+class LLaVADPOTrainer(Trainer):
+    def compute_loss(self, model: Module, inputs: dict, return_outputs=False):
+
+        data_dict = inputs
+        win_input_ids = data_dict.pop('win_input_ids')
+        rej_input_ids = data_dict.pop('rej_input_ids')
+
+        win_labels = data_dict.pop('win_labels')
+        rej_labels = data_dict.pop('rej_labels')
+
+        win_attention_mask = data_dict.pop('win_attention_mask')
+        rej_attention_mask = data_dict.pop('rej_attention_mask')
+
+        ref_win_avg_logp = data_dict.pop('ref_win_avg_logp')
+        ref_rej_avg_logp = data_dict.pop('ref_rej_avg_logp')
+        ref_win_logp = data_dict.pop('ref_win_logp')
+        ref_rej_logp = data_dict.pop('ref_rej_logp')
+        ref_win_per_token_logp = data_dict.pop('ref_win_per_token_logp')
+        ref_rej_per_token_logp = data_dict.pop('ref_rej_per_token_logp')
+        if self.args.dpo_use_average:
+            ref_win_logp = ref_win_avg_logp
+            ref_rej_logp = ref_rej_avg_logp
+
+        beta = data_dict.pop('beta')
+        images = data_dict.pop('images')
+
+        concatenated_input_ids = data_dict.pop('concatenated_input_ids')
+        concatenated_labels = data_dict.pop('concatenated_labels')
+        concatenated_attention_mask = data_dict.pop('concatenated_attention_mask')
+        concatenated_images = torch.cat([images, images], dim=0)
+
+        win_token_weight = data_dict.pop('win_token_weight')
+        rej_token_weight = data_dict.pop('rej_token_weight')
+        concatenated_token_weight = data_dict.pop('concatenated_token_weight')
+
+        concatenated_logp = forward_DPO(model,
+                                        concatenated_input_ids,
+                                        concatenated_labels,
+                                        concatenated_attention_mask,
+                                        concatenated_images,
+                                        token_weighted=self.args.dpo_token_weighted,
+                                        dpo_use_average=self.args.dpo_use_average,
+                                        **data_dict)
+        win_size = win_input_ids.shape[0]
+        rej_size = rej_input_ids.shape[0]
+        assert win_size == rej_size
+
+        if self.args.dpo_token_weighted:
+            ref_win_logp = compute_weighted_logp(ref_win_per_token_logp, win_labels, win_token_weight, self.args.dpo_use_average)
+            ref_rej_logp = compute_weighted_logp(ref_rej_per_token_logp, rej_labels, rej_token_weight, self.args.dpo_use_average)
+            concatenated_logp = compute_weighted_logp(concatenated_logp, concatenated_labels,concatenated_token_weight, self.args.dpo_use_average)
+
+            if torch.any(torch.isnan(ref_win_logp)):
+                print(f'ref_win_logp fail', flush=True)
+                exit()
+            if torch.any(torch.isnan(ref_rej_logp)):
+                print(f'ref_rej_logp fail', flush=True)
+                exit()
+            if torch.any(torch.isnan(concatenated_logp)):
+                print(f'concatenated_logp fail', flush=True)
+                exit()
+
+
+        policy_win_logp, policy_rej_logp = concatenated_logp.split([win_size, rej_size])
+
+
+        if self.args.past_index >= 0:
+            raise NotImplementedError
+
+        losses, chosen_rewards, rejected_rewards = dpo_loss(policy_win_logp,
+                                                            policy_rej_logp,
+                                                            ref_win_logp,
+                                                            ref_rej_logp,
+                                                            beta=beta)
+        reward_accuracies = (chosen_rewards > rejected_rewards).float()
+        # loss = losses.mean()
+
+        # do SFT
+        # loss = - policy_win_logp.mean()
+        SFT_weight = float(os.environ.get('SFT_weight', 0.0))
+        DPO_weight = float(os.environ.get('DPO_weight', 1.0))
+        loss = DPO_weight * losses.mean() - SFT_weight * policy_win_logp.mean()
+        # loss = DPO_weight * losses.mean() - SFT_weight * policy_rej_logp.mean()
+
+        train_test = 'train' if model.training else 'test'
+        metrics = {}
+        metrics[f'rewards_{train_test}/chosen'] = self._nested_gather(chosen_rewards.mean()).mean().item()
+        metrics[f'rewards_{train_test}/rejected'] = self._nested_gather(rejected_rewards.mean()).mean().item()
+        metrics[f'rewards_{train_test}/accuracies'] = self._nested_gather(reward_accuracies.mean()).mean().item()
+        metrics[f'rewards_{train_test}/margins'] = metrics[f'rewards_{train_test}/chosen'] - metrics[f'rewards_{train_test}/rejected']
+        metrics[f'logps_{train_test}/rejected'] = self._nested_gather(policy_rej_logp.mean()).mean().item()
+        metrics[f'logps_{train_test}/chosen'] = self._nested_gather(policy_win_logp.mean()).mean().item()
+        metrics[f'logps_{train_test}/ref_rejected'] = self._nested_gather(ref_rej_logp.mean()).mean().item()
+        metrics[f'logps_{train_test}/ref_chosen'] = self._nested_gather(ref_win_logp.mean()).mean().item()
+        # metrics[f'batch_size'] = len(win_labels)
+        self.log(metrics)
+
+        return loss

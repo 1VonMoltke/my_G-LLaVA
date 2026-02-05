@@ -1,7 +1,11 @@
-deepspeed --include=localhost:0,1,2,3,4,5,6,7 gllava/train/train.py \
-                                    --mm_projector_lr 3e-5 \
-                                    --deepspeed ./scripts/zero3.json \
-                                    --model_name_or_path ./checkpoints/llava1.5_7b_with_alignment \
+export PYTORCH_CUDA_ALLOC_CONF=max_split_size_mb:128
+
+deepspeed 	--master_port=29601 \
+		--include=localhost:0,1,2,3,4,5,6,7 gllava/train/train.py \
+                                    --mm_projector_lr 5e-6 \
+                                    --deepspeed ./scripts/zero3_offload.json \
+                                    --fp16 True \
+				    --model_name_or_path ./checkpoints/llava1.5_7b_with_alignment \
                                     --version v1 \
                                     --data_path ./playground/data/qa_tuning.json \
                                     --image_folder playground/data/images \
@@ -12,26 +16,27 @@ deepspeed --include=localhost:0,1,2,3,4,5,6,7 gllava/train/train.py \
                                     --mm_use_im_patch_token False \
                                     --image_aspect_ratio pad \
                                     --group_by_modality_length True \
-                                    --bf16 True \
+                                    --bf16 False \
                                     --output_dir ./checkpoints/llava1.5_7b_qa_tuned \
                                     --num_train_epochs 2 \
-                                    --per_device_train_batch_size 6 \
+                                    --per_device_train_batch_size 4 \
                                     --per_device_eval_batch_size 4 \
-                                    --gradient_accumulation_steps 1 \
+                                    --gradient_accumulation_steps 2 \
                                     --evaluation_strategy "no" \
                                     --save_strategy "steps" \
                                     --save_steps 50000 \
                                     --save_total_limit 1 \
-                                    --learning_rate 3e-5 \
+                                    --learning_rate 1e-5 \
                                     --weight_decay 0. \
                                     --warmup_ratio 0.03 \
                                     --lr_scheduler_type "cosine" \
                                     --logging_steps 1 \
-                                    --tf32 True \
+                                    --tf32 False \
                                     --model_max_length 2048 \
                                     --gradient_checkpointing True \
                                     --dataloader_num_workers 4 \
                                     --lazy_preprocess True \
-                                    --use_img_aug \
+                                    # --use_img_aug \
                                     --white_bg \
                                     --translation_ratio 0.25
+				    --max_grad_norm 1.0

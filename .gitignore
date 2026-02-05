@@ -4,3 +4,7 @@
 # Ignore all files in  pycharm
 .idea/*
 .idea/
+
+playground/data/
+
+checkpoints/

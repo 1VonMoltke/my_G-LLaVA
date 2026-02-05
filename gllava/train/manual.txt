@@ -1,0 +1,4 @@
+1.train.py
+调用llava_trainer
+在alignment阶段只训练mm_projector
+在qa_tuning阶段训练LLM或LoRA

@@ -1,7 +1,8 @@
-deepspeed --include=localhost:0,1,2,3,4,5,6,7 gllava/train/train.py \
+deepspeed 	--master_port 29601 \
+		--include=localhost:0,1,2,3,4,5,6,7 gllava/train/train.py \
                                             --mm_projector_lr 1e-5 \
                                             --deepspeed ./scripts/zero3.json \
-                                            --model_name_or_path path-to-llava1.5_7b \
+                                            --model_name_or_path liuhaotian/llava-v1.5-7b \
                                             --version v1 \
                                             --data_path ./playground/data/alignment.json \
                                             --image_folder playground/data/images \
@@ -12,12 +13,13 @@ deepspeed --include=localhost:0,1,2,3,4,5,6,7 gllava/train/train.py \
                                             --mm_use_im_patch_token False \
                                             --image_aspect_ratio pad \
                                             --group_by_modality_length True \
-                                            --bf16 True \
+                                            --bf16 False \
+					    --fp16 True \
                                             --output_dir ./checkpoints/llava1.5_7b_with_alignment \
                                             --num_train_epochs 2 \
-                                            --per_device_train_batch_size 6 \
+                                            --per_device_train_batch_size 4 \
                                             --per_device_eval_batch_size 4 \
-                                            --gradient_accumulation_steps 1 \
+                                            --gradient_accumulation_steps 2 \
                                             --evaluation_strategy "no" \
                                             --save_strategy "steps" \
                                             --save_steps 50000 \
@@ -27,7 +29,7 @@ deepspeed --include=localhost:0,1,2,3,4,5,6,7 gllava/train/train.py \
                                             --warmup_ratio 0.03 \
                                             --lr_scheduler_type "cosine" \
                                             --logging_steps 1 \
-                                            --tf32 True \
+                                            --tf32 False \
                                             --model_max_length 2048 \
                                             --gradient_checkpointing True \
                                             --dataloader_num_workers 4 \

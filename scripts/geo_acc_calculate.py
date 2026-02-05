@@ -3,6 +3,48 @@ import json
 import re
 import os
 
+import re
+
+def extract_answer(text):
+    # 匹配常见的答案引导词
+    answer_patterns = [
+        # "The answer is ..."
+        r'(?:answer|Answer|ANSWER)[\s:]*[\"\' ]*([^\"\'.]+?)[\"\' ]*(?:\.|$)',
+        
+        # "Therefore, the result is ..."
+        r'(?:Therefore|thus|hence)[^.]*?[\"\' ]*([^\"\'.]+?)[\"\' ]*(?:\.|$)',
+        
+        # "So we get ..."
+        r'(?:so|thus|therefore)[^.]*?[\"\' ]*([^\"\'.]+?)[\"\' ]*(?:\.|$)',
+        
+        # "Final answer: ..."
+        r'[Ff]inal [Aa]nswer[\s:]*[\"\' ]*([^\"\'.]+?)[\"\' ]*(?:\.|$)',
+        
+        # "Solution: ..."
+        r'[Ss]olution[\s:]*[\"\' ]*([^\"\'.]+?)[\"\' ]*(?:\.|$)',
+        
+        # 匹配最后一个数字或单词
+        r'[\"\' ]*([A-Z]|\d+\.?\d*°?|\d+/\d+|\d+\.?\d*\s*%?)[\"\' ]*\.?$',
+    ]
+    
+    # 先尝试从特定上下文提取
+    for pattern in answer_patterns[:5]:
+        match = re.search(pattern, text)
+        if match:
+            result = match.group(1).strip()
+            if result:  # 确保不是空字符串
+                # 清理结果
+                result = re.sub(r'^is[\s:]+', '', result, flags=re.IGNORECASE)
+                return result
+    
+    # 如果没找到，尝试提取最后一个明显的答案
+    last_pattern = answer_patterns[-1]
+    match = re.search(last_pattern, text)
+    if match:
+        return match.group(1).strip()
+    
+    return None
+
 def extract_choice(q, answer, i):
     pattern0 = r"Answer:([A-D])"
     match = re.search(pattern0, answer)
@@ -32,7 +74,7 @@ def extract_choice(q, answer, i):
     match = re.search(pattern4, answer)
     if match:
         return match.group(1)
-
+    
     # Pattern 5: find the solution from the last sentence
     sentences = answer.split(".")
     try:
@@ -43,6 +85,8 @@ def extract_choice(q, answer, i):
     if match:
         answer = match.group(1)
         return answer
+
+    return extract_answer(answer)
     # print(f"not found {i}")
     # print("#"*10)
     # print(f"question:\n{q}")
@@ -61,7 +105,18 @@ def calculate_accuracy(predictions_file, ground_truth_file):
         ground_truth_dict = {}
         for grd in ground_truth:
             ground_truth_dict.update({grd["question_id"] : grd["text"]})
-        ground_truth = [ground_truth_dict[i] for i in predictions_ids]
+
+        # 添加验证：检查哪些ID缺失
+        missing_ids = [i for i in predictions_ids if i not in ground_truth_dict]
+        if missing_ids:
+            print(f"警告：以下question_id在标准答案文件中不存在：{missing_ids}")
+            # 跳过缺失的ID
+            valid_indices = [i for i in predictions_ids if i in ground_truth_dict]
+            ground_truth = [ground_truth_dict[i] for i in valid_indices]
+        else:
+            ground_truth = [ground_truth_dict[i] for i in predictions_ids]
+        
+        # ground_truth = [ground_truth_dict[i] for i in predictions_ids]
         # Extract choices from predictions
         predicted_choices = [extract_choice(q, a, i) for i, (q, a) in enumerate(zip(questions, predictions))]
         none_num = len([x for x in predicted_choices if x is None])

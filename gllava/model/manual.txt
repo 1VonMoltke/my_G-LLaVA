@@ -1,0 +1,35 @@
+1.apply_delta.py
+只存参数差分的模型，逐参数加回 base，得到真正可用的完整 LLaVA / Vicuna 模型, target = base + delta
+
+
+2.builder.py
+加载各个格式的预训练的模型
+
+3.consolidate.py
+模型权重重新整理保存
+
+4.llava_arch.py
+模型架构，
+（1）LlavaMetaModel
+    加载视觉模块
+（2）LlavaMetaForCausalLM
+    视觉特征嵌入
+        [B, 3, H, W]
+         → Vision Encoder
+         → [B, N_patch, vision_dim]
+         → Projector
+         → [B, N_patch, llm_dim]
+    图像tokens插入文本tokens，转成嵌入
+        无图
+        多图
+    图像的tokenizer加入embedding matrix
+        加入新的im_start,im_end的token，重新调整嵌入矩阵，新im tokens的embedding取其余的平均（没有具体语义）
+        冻结output，解冻input，需要学习这些token代表图像的分隔，而不需要输出
+        若是第二阶段，加载预训练的embedding参数，拷贝im_token的embedding值，不再是其余均值        
+
+
+5.make_delta.py
+delta = target − base, 生成delta模型
+
+6.utils.py
+解决的是 LLaVA 早期（v0）checkpoint 与新版代码不兼容的问题
