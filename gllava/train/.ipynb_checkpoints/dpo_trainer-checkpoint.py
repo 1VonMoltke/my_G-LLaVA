@@ -15,7 +15,76 @@ from typing import Any, Dict, Optional, Tuple, Union
 from torch import Tensor
 from torch.nn import Module
 
-class LLaVADPOTrainer(Trainer):
+from gllava.train.llava_trainer import LLaVATrainer
+
+def dpo_loss(policy_chosen_logps: torch.FloatTensor,
+             policy_rejected_logps: torch.FloatTensor,
+             reference_chosen_logps: torch.FloatTensor,
+             reference_rejected_logps: torch.FloatTensor,
+             beta: float,
+             reference_free: bool = False) -> Tuple[torch.FloatTensor, torch.FloatTensor, torch.FloatTensor]:
+    """Compute the DPO loss for a batch of policy and reference model log probabilities.
+
+    Args:
+        policy_chosen_logps: Log probabilities of the policy model for the chosen responses. Shape: (batch_size,)
+        policy_rejected_logps: Log probabilities of the policy model for the rejected responses. Shape: (batch_size,)
+        reference_chosen_logps: Log probabilities of the reference model for the chosen responses. Shape: (batch_size,)
+        reference_rejected_logps: Log probabilities of the reference model for the rejected responses. Shape: (batch_size,)
+        beta: Temperature parameter for the DPO loss, typically something in the range of 0.1 to 0.5. We ignore the reference model as beta -> 0.
+        reference_free: If True, we ignore the _provided_ reference model and implicitly use a reference model that assigns equal probability to all responses.
+
+    Returns:
+        A tuple of three tensors: (losses, chosen_rewards, rejected_rewards).
+        The losses tensor contains the DPO loss for each example in the batch.
+        The chosen_rewards and rejected_rewards tensors contain the rewards for the chosen and rejected responses, respectively.
+    """
+    pi_logratios = policy_chosen_logps - policy_rejected_logps
+    ref_logratios = reference_chosen_logps - reference_rejected_logps
+
+    if reference_free:
+        ref_logratios = 0
+
+    logits = pi_logratios - ref_logratios
+
+    losses = -F.logsigmoid(beta * logits)
+    chosen_rewards = beta * (policy_chosen_logps - reference_chosen_logps).detach()
+    rejected_rewards = beta * (policy_rejected_logps - reference_rejected_logps).detach()
+
+    return losses, chosen_rewards, rejected_rewards
+
+def forward_DPO(model, input_ids, labels, attention_mask, images, **kwargs):
+    token_weighted = kwargs.pop('token_weighted', False)
+    dpo_use_average = kwargs.pop('dpo_use_average', False)
+
+    output = model(
+        input_ids=input_ids,
+        labels=labels,
+        attention_mask=attention_mask,
+        images=images,
+        **kwargs
+    )
+
+    if token_weighted:
+        token_log_prob = get_batch_logps(output.logits, labels, return_per_token_logp=True)
+        return token_log_prob
+    else:
+        log_prob, average_log_prob = get_batch_logps(output.logits, labels, return_per_token_logp=False)
+        if dpo_use_average:
+            return average_log_prob
+        return log_prob
+
+def compute_weighted_logp(per_token_logp, labels, token_weight, use_average):
+    loss_mask = (labels[:, 1:].clone() != -100)
+    # print(f'compute wlogp {labels.shape} {loss_mask.shape}, {token_weight.shape}, {per_token_logp.shape}')
+    weighted_mask = token_weight * loss_mask
+    logp = (per_token_logp * weighted_mask).sum(-1)
+
+    average_logp = logp / weighted_mask.sum(-1)
+    if use_average:
+        return average_logp
+    return logp
+
+class LLaVADPOTrainer(LLaVATrainer):
     def compute_loss(self, model: Module, inputs: dict, return_outputs=False):
 
         data_dict = inputs

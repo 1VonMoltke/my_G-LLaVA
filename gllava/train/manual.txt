@@ -2,3 +2,8 @@
 调用llava_trainer
 在alignment阶段只训练mm_projector
 在qa_tuning阶段训练LLM或LoRA
+
+2.llava_trainer.py
+zero3 适配工具
+自定义采样器
+Trainer
